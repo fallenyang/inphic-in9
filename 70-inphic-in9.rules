@@ -1,0 +1,15 @@
+# Inphic IN9 gaming mouse — hidraw access for the locally logged-in user.
+# Wired: 248a:5b2e, 2.4 GHz wireless dongle: 248a:5b2f.
+#
+# Install with:
+#   sudo ./install-udev.sh
+# or manually:
+#   sudo cp 70-inphic-in9.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules
+#   sudo udevadm trigger --subsystem-match=hidraw
+#
+# TAG+="uaccess" lets systemd-logind grant an ACL on the /dev/hidraw* node to
+# the user sitting at the seat, without making the device world-writable.
+
+SUBSYSTEM=="hidraw", KERNEL=="hidraw*", ATTRS{idVendor}=="248a", ATTRS{idProduct}=="5b2e", TAG+="uaccess"
+SUBSYSTEM=="hidraw", KERNEL=="hidraw*", ATTRS{idVendor}=="248a", ATTRS{idProduct}=="5b2f", TAG+="uaccess"

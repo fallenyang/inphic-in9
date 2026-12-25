@@ -1,0 +1,22 @@
+[package]
+name = "inphic-in9"
+version = "0.1.0"
+edition = "2021"
+description = "Local-first Linux configuration tool (GUI + CLI) for the Inphic IN9 gaming mouse"
+license = "MIT"
+rust-version = "1.85"
+
+[dependencies]
+eframe = "0.32"
+egui = "0.32"
+image = { version = "0.25", default-features = false, features = ["png"] }
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+libc = "0.2"
+thiserror = "1"
+
+[profile.release]
+opt-level = 2
+debug = false
+strip = true
