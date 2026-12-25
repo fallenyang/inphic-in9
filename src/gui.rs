@@ -14,12 +14,11 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use egui::{
-    Align, Align2, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Frame, Label, Layout,
-    Margin, Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextWrapMode, Ui,
-    Vec2,
+    Align, Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Label, Layout, Margin, Rect,
+    Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextWrapMode, Ui, Vec2,
 };
 
-use crate::config::{display_path, ButtonsConfig, Config, BUTTON_LABELS};
+use crate::config::{display_path, Config, BUTTON_LABELS};
 use crate::hid::{probe_device, ConnectionMode, In9Device, In9Error};
 use crate::protocol::{
     button_name, ChargingState, LightingMode, MediaAction, PollingRate, Rgb, SensorKind,
@@ -29,6 +28,56 @@ use crate::protocol::{
 const SIDEBAR_WIDTH: f32 = 236.0;
 const TOAST_TTL: Duration = Duration::from_secs(4);
 const MOUSE_PNG: &[u8] = include_bytes!("../assets/inphic-in9.png");
+
+const FONT_TITLE: f32 = 20.0;
+const FONT_HEADING: f32 = 14.5;
+const FONT_BODY: f32 = 13.0;
+const FONT_MUTED: f32 = 11.5;
+
+/// Display order for the six buttons: Left, Right, Middle, Forward, Backward, DPI.
+/// These are wire IDs as reported by `protocol::button_name`.
+const BUTTON_DISPLAY_ORDER: [u8; BUTTON_COUNT] = [0, 1, 2, 4, 3, 5];
+
+const DPI_COL_ACTIVE: f32 = 46.0;
+const DPI_COL_ON: f32 = 28.0;
+const DPI_COL_STAGE: f32 = 56.0;
+const DPI_COL_COLOR: f32 = 34.0;
+const DPI_COL_GAP: f32 = 8.0;
+
+fn dpi_column_width(inner_width: f32) -> f32 {
+    (inner_width
+        - (DPI_COL_ACTIVE + DPI_COL_ON + DPI_COL_STAGE + DPI_COL_COLOR)
+        - DPI_COL_GAP * 4.0)
+        .max(160.0)
+}
+
+fn dpi_cell<R>(
+    ui: &mut Ui,
+    width: f32,
+    height: f32,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, height),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.set_min_width(width);
+            ui.set_max_width(width);
+            add(ui)
+        },
+    )
+    .inner
+}
+
+fn dpi_header_cell(ui: &mut Ui, pal: &Palette, label: &str, width: f32) {
+    dpi_cell(ui, width, 16.0, |ui| {
+        ui.label(
+            RichText::new(label)
+                .size(FONT_MUTED)
+                .color(pal.muted),
+        );
+    });
+}
 
 // ---------------------------------------------------------------------------
 // Entry point
@@ -220,23 +269,23 @@ fn apply_theme(ctx: &egui::Context, pal: &Palette, dark: bool) {
     style.text_styles = [
         (
             egui::TextStyle::Heading,
-            FontId::new(22.0, FontFamily::Proportional),
+            FontId::new(FONT_TITLE, FontFamily::Proportional),
         ),
         (
             egui::TextStyle::Body,
-            FontId::new(14.0, FontFamily::Proportional),
+            FontId::new(FONT_BODY, FontFamily::Proportional),
         ),
         (
             egui::TextStyle::Button,
-            FontId::new(13.0, FontFamily::Proportional),
+            FontId::new(FONT_BODY, FontFamily::Proportional),
         ),
         (
             egui::TextStyle::Small,
-            FontId::new(11.5, FontFamily::Proportional),
+            FontId::new(FONT_MUTED, FontFamily::Proportional),
         ),
         (
             egui::TextStyle::Monospace,
-            FontId::new(12.0, FontFamily::Monospace),
+            FontId::new(FONT_MUTED, FontFamily::Monospace),
         ),
     ]
     .into();
@@ -266,11 +315,11 @@ fn section_card<R>(
         .show(ui, |ui| {
             // Always span the full pane width, even when the content is narrow.
             ui.set_min_width(ui.available_width());
-            ui.label(RichText::new(title).size(15.5).strong().color(pal.text));
+            ui.label(RichText::new(title).size(FONT_HEADING).strong().color(pal.text));
             if !subtitle.is_empty() {
                 ui.add_space(2.0);
                 ui.add(
-                    Label::new(RichText::new(subtitle).size(12.0).color(pal.muted)).wrap(),
+                    Label::new(RichText::new(subtitle).size(FONT_MUTED).color(pal.muted)).wrap(),
                 );
             }
             ui.add_space(14.0);
@@ -359,12 +408,9 @@ fn paint_button(
         rect.center(),
         Align2::CENTER_CENTER,
         label,
-        FontId::proportional(13.0),
+        FontId::proportional(FONT_BODY),
         text_color,
     );
-    if hovered {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
     resp
 }
 
@@ -406,24 +452,13 @@ fn segmented<T: PartialEq + Copy>(
             let text_color = if selected { pal.on_accent } else { pal.text };
             let radius = CornerRadius::same(6);
             ui.painter().rect_filled(rect, radius, fill);
-            if !selected {
-                ui.painter().rect_stroke(
-                    rect,
-                    radius,
-                    Stroke::new(1.0_f32, pal.border),
-                    StrokeKind::Inside,
-                );
-            }
             ui.painter().text(
                 rect.center(),
                 Align2::CENTER_CENTER,
                 *label,
-                FontId::proportional(12.5),
+                FontId::proportional(FONT_BODY),
                 text_color,
             );
-            if hovered {
-                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-            }
             if resp.clicked() && !selected {
                 *current = *value;
                 changed = true;
@@ -452,9 +487,6 @@ fn radio(ui: &mut Ui, pal: &Palette, selected: bool, enabled: bool) -> Response 
         .circle_stroke(c, 7.0, Stroke::new(1.5_f32, ring));
     if selected {
         ui.painter().circle_filled(c, 3.6, pal.accent);
-    }
-    if enabled && resp.hovered() {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
     resp
 }
@@ -505,9 +537,6 @@ fn checkbox(ui: &mut Ui, pal: &Palette, checked: bool, enabled: bool) -> Respons
             StrokeKind::Inside,
         );
     }
-    if enabled && resp.hovered() {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
     resp
 }
 
@@ -554,9 +583,6 @@ fn toggle(ui: &mut Ui, pal: &Palette, on: &mut bool, enabled: bool) -> Response 
             Stroke::new(1.0_f32, alpha(Color32::BLACK, 40)),
         );
     }
-    if enabled && resp.hovered() {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
     resp
 }
 
@@ -581,10 +607,10 @@ fn setting_row(
                 ui.set_min_width(left_w);
                 ui.set_max_width(left_w);
                 ui.spacing_mut().item_spacing.y = 2.0;
-                ui.label(RichText::new(title).size(13.5).color(pal.text));
+                ui.label(RichText::new(title).size(FONT_BODY).color(pal.text));
                 if !desc.is_empty() {
                     ui.add(
-                        Label::new(RichText::new(desc).size(11.5).color(pal.muted)).wrap(),
+                        Label::new(RichText::new(desc).size(FONT_MUTED).color(pal.muted)).wrap(),
                     );
                 }
             },
@@ -604,11 +630,15 @@ fn option_tile(
     pal: &Palette,
     label: &str,
     selected: bool,
+    enabled: bool,
     size: Vec2,
 ) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let hovered = resp.hovered();
-    let fill = if selected {
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(size, sense);
+    let hovered = enabled && resp.hovered();
+    let fill = if !enabled {
+        alpha(pal.card_alt, 140)
+    } else if selected {
         if hovered {
             pal.accent_hover
         } else {
@@ -619,53 +649,60 @@ fn option_tile(
     } else {
         pal.card_alt
     };
-    let text_color = if selected { pal.on_accent } else { pal.text };
+    let text_color = if !enabled {
+        pal.faint
+    } else if selected {
+        pal.on_accent
+    } else {
+        pal.text
+    };
     let radius = CornerRadius::same(6);
     ui.painter().rect_filled(rect, radius, fill);
-    if !selected {
-        ui.painter().rect_stroke(
-            rect,
-            radius,
-            Stroke::new(1.0_f32, pal.border),
-            StrokeKind::Inside,
-        );
-    }
     ui.painter().text(
         egui::pos2(rect.left() + 12.0, rect.center().y),
         Align2::LEFT_CENTER,
         label,
-        FontId::proportional(13.0),
+        FontId::proportional(FONT_BODY),
         text_color,
     );
-    if hovered {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
     resp
 }
 
-fn color_row(ui: &mut Ui, pal: &Palette, label: &str, color: &mut Rgb) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        ui.allocate_ui_with_layout(
-            egui::vec2(74.0, 26.0),
-            Layout::left_to_right(Align::Center),
-            |ui| {
-                ui.set_min_width(74.0);
-                ui.label(RichText::new(label).size(12.5).color(pal.muted));
-            },
-        );
-        let mut arr = color.to_array();
-        if ui.color_edit_button_srgb(&mut arr).changed() {
-            *color = Rgb::from_array(arr);
-        }
-        ui.label(
-            RichText::new(color.to_hex())
-                .monospace()
-                .size(12.0)
-                .color(pal.text),
-        );
-    });
-    ui.add_space(4.0);
+/// Rounded color button that opens egui's color picker on click and shows the
+/// hex value on hover.
+fn color_swatch(ui: &mut Ui, pal: &Palette, color: &mut Rgb) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(34.0, 24.0), Sense::click());
+    let fill = Color32::from_rgb(color.r, color.g, color.b);
+    let radius = CornerRadius::same(6);
+    ui.painter().rect_filled(rect, radius, fill);
+    let ring = if resp.hovered() {
+        alpha(pal.text, 90)
+    } else {
+        alpha(pal.text, 35)
+    };
+    ui.painter().rect_stroke(
+        rect,
+        radius,
+        Stroke::new(1.0_f32, ring),
+        StrokeKind::Inside,
+    );
+
+    egui::Popup::menu(&resp)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            let mut srgba = Color32::from_rgb(color.r, color.g, color.b);
+            ui.spacing_mut().slider_width = 240.0;
+            if egui::color_picker::color_picker_color32(
+                ui,
+                &mut srgba,
+                egui::color_picker::Alpha::Opaque,
+            ) {
+                *color = Rgb::new(srgba.r(), srgba.g(), srgba.b());
+            }
+        });
+
+    let hex = color.to_hex();
+    resp.on_hover_text(hex)
 }
 
 fn battery_glyph(ui: &mut Ui, pal: &Palette, pct: Option<u8>, charging: bool) {
@@ -703,14 +740,15 @@ fn battery_glyph(ui: &mut Ui, pal: &Palette, pct: Option<u8>, charging: bool) {
     }
 }
 
-fn draw_pill(ui: &mut Ui, text: &str, fg: Color32, bg: Color32) {
+fn draw_pill(ui: &mut Ui, text: &str, fg: Color32, bg: Color32) -> Response {
     Frame::new()
         .fill(bg)
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::symmetric(9, 3))
         .show(ui, |ui| {
-            ui.label(RichText::new(text).size(11.0).strong().color(fg));
-        });
+            ui.label(RichText::new(text).size(FONT_MUTED).strong().color(fg));
+        })
+        .response
 }
 
 // ---------------------------------------------------------------------------
@@ -722,7 +760,6 @@ struct DeviceSnapshot {
     mode: ConnectionMode,
     path: String,
     sensor: SensorKind,
-    sensor_id: u8,
     sensor_name: String,
     battery_pct: u8,
     charging: ChargingState,
@@ -734,7 +771,6 @@ impl DeviceSnapshot {
             mode,
             path,
             sensor: SensorKind::from_id(info.sensor_id),
-            sensor_id: info.sensor_id,
             sensor_name: info.sensor_name().to_string(),
             battery_pct: info.battery_pct,
             charging: info.charging,
@@ -751,7 +787,6 @@ enum DeviceState {
 }
 
 struct ApplyResult {
-    count: usize,
     snapshot: Option<DeviceSnapshot>,
 }
 
@@ -795,12 +830,12 @@ fn spawn_apply(
                 .query_battery()
                 .map(|info| SensorKind::from_id(info.sensor_id))
                 .unwrap_or(sensor_hint);
-            let count = dev.apply_config(&config, Some(live_sensor))?;
+            dev.apply_config(&config, Some(live_sensor))?;
             let snapshot = dev
                 .query_battery()
                 .ok()
                 .map(|info| DeviceSnapshot::from_info(mode, path, info));
-            Ok(ApplyResult { count, snapshot })
+            Ok(ApplyResult { snapshot })
         })();
         let _ = tx.send(WorkerMsg::Apply(result));
         ctx.request_repaint();
@@ -875,11 +910,11 @@ impl Section {
     fn subtitle(self) -> &'static str {
         match self {
             Section::DpiSensor => {
-                "Sensitivity stages, polling rate, lift-off distance and power behaviour."
+                "Sensitivity, polling rate, lift-off distance and power."
             }
-            Section::Lighting => "Pick one of the ten IN9 lighting effects and tune its colors.",
-            Section::Buttons => "Rebind the six physical buttons. Keep at least one Left Click.",
-            Section::Config => "Your local TOML file and a quick reference for the CLI.",
+            Section::Lighting => "Choose a lighting effect and tune its colors.",
+            Section::Buttons => "Assign an action to each button.",
+            Section::Config => "Your local configuration file.",
         }
     }
 }
@@ -1183,7 +1218,7 @@ impl In9App {
                 self.dirty = false;
                 self.last_non_off_mode = LightingMode::ColorfulStreaming;
                 self.toast = Some(Toast::info(
-                    "No config file on disk yet — loaded factory defaults.",
+                    "No config file on disk yet. Loaded factory defaults.",
                 ));
             }
             Err(e) => {
@@ -1197,7 +1232,7 @@ impl In9App {
         self.dirty = true;
         self.last_non_off_mode = LightingMode::ColorfulStreaming;
         self.toast = Some(Toast::info(
-            "Restored factory defaults (not yet saved or applied).",
+            "Restored factory defaults. Save or apply to keep them.",
         ));
     }
 
@@ -1255,11 +1290,8 @@ impl In9App {
                             if let Some(snapshot) = out.snapshot {
                                 self.device = DeviceState::Connected(snapshot);
                             }
-                            self.toast = Some(Toast::success(format!(
-                                "Applied {} packet{} to the mouse.",
-                                out.count,
-                                if out.count == 1 { "" } else { "s" }
-                            )));
+                            self.toast =
+                                Some(Toast::success("Applied settings to the mouse."));
                         }
                         Err(e) => {
                             self.handle_device_error(&e);
@@ -1292,13 +1324,6 @@ impl In9App {
             .show(ctx, |ui| {
                 self.device_card(ui, pal);
                 ui.add_space(16.0);
-                ui.label(
-                    RichText::new("SETTINGS")
-                        .size(10.5)
-                        .strong()
-                        .color(pal.faint),
-                );
-                ui.add_space(2.0);
                 for section in Section::ALL {
                     let selected = self.section == section;
                     if nav_button(ui, pal, section.label(), selected).clicked() {
@@ -1323,19 +1348,9 @@ impl In9App {
             .show(ui, |ui| {
                 let w = ui.available_width();
                 // Product tile (the PNG is a transparent cutout, so it blends with any surface).
-                let tile_h = 150.0;
+                let tile_h = 128.0;
                 let (tile_rect, _) = ui.allocate_exact_size(egui::vec2(w, tile_h), Sense::hover());
-                ui.painter().rect_filled(
-                    tile_rect,
-                    CornerRadius::same(8),
-                    pal.card_alt,
-                );
-                ui.painter().rect_stroke(
-                    tile_rect,
-                    CornerRadius::same(8),
-                    Stroke::new(1.0_f32, pal.border),
-                    StrokeKind::Inside,
-                );
+                ui.painter().rect_filled(tile_rect, CornerRadius::same(8), pal.card_alt);
                 if let Some((tex_id, tex_size)) = tex {
                     let avail = egui::vec2(w - 28.0, tile_h - 16.0);
                     let scale = (avail.x / tex_size.x).min(avail.y / tex_size.y);
@@ -1350,15 +1365,31 @@ impl In9App {
                 }
 
                 ui.add_space(10.0);
-                ui.label(
-                    RichText::new("Inphic IN9")
-                        .size(17.0)
-                        .strong()
-                        .color(pal.text),
-                );
-                ui.add_space(5.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.label(
+                        RichText::new("Inphic IN9")
+                            .size(FONT_HEADING)
+                            .strong()
+                            .color(pal.text),
+                    );
+                    let refresh_label = if probing { "Refreshing…" } else { "Refresh" };
+                    if paint_button(
+                        ui,
+                        pal,
+                        refresh_label,
+                        BtnKind::Outline,
+                        !busy,
+                        egui::vec2(74.0, 24.0),
+                    )
+                    .clicked()
+                    {
+                        refresh_clicked = true;
+                    }
+                });
+                ui.add_space(6.0);
 
-                // Connection badge.
+                // Connection badge; raw device path lives in its hover tooltip.
                 let (badge_text, badge_fg, badge_bg): (&str, Color32, Color32) = match &state {
                     DeviceState::Checking => ("Checking…", pal.muted, pal.card_alt),
                     DeviceState::Connected(s) => match s.mode {
@@ -1371,24 +1402,25 @@ impl In9App {
                     }
                 };
                 ui.horizontal(|ui| {
-                    draw_pill(ui, badge_text, badge_fg, badge_bg);
+                    let pill = draw_pill(ui, badge_text, badge_fg, badge_bg);
+                    if let DeviceState::Connected(s) = &state {
+                        pill.on_hover_text(format!("{} · {}", s.path, s.mode.usb_id()));
+                    }
                 });
 
                 ui.add_space(8.0);
                 // Sensor chip.
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Sensor").size(12.0).color(pal.muted));
+                    ui.label(RichText::new("Sensor").size(FONT_MUTED).color(pal.muted));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let text = match &state {
-                            DeviceState::Connected(s) => {
-                                format!("{} (0x{:02X})", s.sensor_name, s.sensor_id)
-                            }
+                            DeviceState::Connected(s) => s.sensor_name.clone(),
                             DeviceState::Checking => "Checking…".to_string(),
-                            _ => format!("{} (default)", SensorKind::Paw3325.label()),
+                            _ => SensorKind::Paw3325.name().to_string(),
                         };
                         ui.label(
                             RichText::new(text)
-                                .size(12.0)
+                                .size(FONT_BODY)
                                 .strong()
                                 .color(pal.text),
                         );
@@ -1405,7 +1437,7 @@ impl In9App {
                             battery_glyph(ui, pal, Some(s.battery_pct), charging);
                             ui.label(
                                 RichText::new(format!("{}%", s.battery_pct))
-                                    .size(13.0)
+                                    .size(FONT_BODY)
                                     .strong()
                                     .color(pal.text),
                             );
@@ -1416,44 +1448,18 @@ impl In9App {
                                     pal.warning_fg
                                 };
                                 ui.label(
-                                    RichText::new(s.charging.label()).size(12.0).color(color),
+                                    RichText::new(s.charging.label())
+                                        .size(FONT_MUTED)
+                                        .color(color),
                                 );
                             }
                         }
                         _ => {
                             battery_glyph(ui, pal, None, false);
-                            ui.label(RichText::new("—").size(13.0).color(pal.muted));
+                            ui.label(RichText::new("N/A").size(FONT_BODY).color(pal.muted));
                         }
                     }
                 });
-
-                if let DeviceState::Connected(s) = &state {
-                    ui.add_space(6.0);
-                    ui.add(
-                        Label::new(
-                            RichText::new(format!("{} · {}", s.path, s.mode.usb_id()))
-                                .monospace()
-                                .size(10.5)
-                                .color(pal.faint),
-                        )
-                        .truncate(),
-                    );
-                }
-
-                ui.add_space(10.0);
-                let label = if probing { "Refreshing…" } else { "Refresh" };
-                if paint_button(
-                    ui,
-                    pal,
-                    label,
-                    BtnKind::Outline,
-                    !busy,
-                    egui::vec2(w, 30.0),
-                )
-                .clicked()
-                {
-                    refresh_clicked = true;
-                }
             });
 
         if refresh_clicked {
@@ -1463,7 +1469,7 @@ impl In9App {
 
     fn sidebar_footer(&mut self, ui: &mut Ui, pal: &Palette, ctx: &egui::Context) {
         let w = ui.available_width();
-        let footer_h = 30.0 + 6.0 + 34.0 + 6.0 + 36.0 + if self.dirty { 22.0 } else { 0.0 };
+        let footer_h = 30.0 + 6.0 + 36.0 + if self.dirty { 22.0 } else { 0.0 };
         let remaining = ui.available_height();
         if remaining > footer_h + 12.0 {
             ui.add_space(remaining - footer_h);
@@ -1474,7 +1480,7 @@ impl In9App {
         if self.dirty {
             ui.label(
                 RichText::new("● Unsaved changes")
-                    .size(11.0)
+                    .size(FONT_MUTED)
                     .color(pal.warning_fg),
             );
             ui.add_space(4.0);
@@ -1491,20 +1497,6 @@ impl In9App {
             &mut theme,
         ) {
             self.theme = theme;
-        }
-        ui.add_space(6.0);
-
-        // Reset Defaults (subtle outline).
-        let reset = paint_button(
-            ui,
-            pal,
-            "Reset Defaults",
-            BtnKind::Outline,
-            true,
-            egui::vec2(w, 34.0),
-        );
-        if reset.clicked() {
-            self.restore_defaults();
         }
         ui.add_space(6.0);
 
@@ -1570,7 +1562,7 @@ impl In9App {
     fn main_contents(&mut self, ui: &mut Ui, pal: &Palette) {
         ui.label(
             RichText::new(self.section.title())
-                .size(22.0)
+                .size(FONT_TITLE)
                 .strong()
                 .color(pal.text),
         );
@@ -1578,7 +1570,7 @@ impl In9App {
         ui.add(
             Label::new(
                 RichText::new(self.section.subtitle())
-                    .size(12.5)
+                    .size(FONT_MUTED)
                     .color(pal.muted),
             )
             .wrap(),
@@ -1622,52 +1614,55 @@ impl In9App {
 
     fn view_dpi_sensor(&mut self, ui: &mut Ui, pal: &Palette) {
         // Polling rate.
-        section_card(
-            ui,
-            pal,
-            "Polling Rate",
-            "How often the mouse reports to the host. Higher rates reduce input latency.",
-            |ui| {
-                let mut rate = self.config.polling_rate;
-                if segmented(
-                    ui,
-                    pal,
-                    ui.available_width(),
-                    34.0,
-                    &[
-                        (PollingRate::Hz125, "125 Hz"),
-                        (PollingRate::Hz250, "250 Hz"),
-                        (PollingRate::Hz500, "500 Hz"),
-                        (PollingRate::Hz1000, "1000 Hz"),
-                    ],
-                    &mut rate,
-                ) {
-                    self.config.polling_rate = rate;
-                }
-            },
-        );
+        section_card(ui, pal, "Polling Rate", "USB report rate.", |ui| {
+            let mut rate = self.config.polling_rate;
+            if segmented(
+                ui,
+                pal,
+                ui.available_width(),
+                34.0,
+                &[
+                    (PollingRate::Hz125, "125 Hz"),
+                    (PollingRate::Hz250, "250 Hz"),
+                    (PollingRate::Hz500, "500 Hz"),
+                    (PollingRate::Hz1000, "1000 Hz"),
+                ],
+                &mut rate,
+            ) {
+                self.config.polling_rate = rate;
+            }
+        });
         ui.add_space(14.0);
 
         // DPI stages.
         let sensor = self.active_sensor();
         let dpi_subtitle = if sensor.uses_paw3325_table() {
-            format!(
-                "Eight sensitivity stages for {} (200–5000 DPI in 100-DPI steps, then 5500, 6000, 6400, 7000, 7500, 8000, 8500, 9000, 9500 and 10000). At least one stage must stay enabled.",
-                sensor.label()
-            )
+            format!("{} · 200 to 10,000 DPI", sensor.name())
         } else {
-            format!(
-                "Eight sensitivity stages for {} (50–26000 DPI, step 50). Choose the active stage and which stages cycle on the mouse. At least one stage must stay enabled.",
-                sensor.label()
-            )
+            format!("{} · 50 to 26,000 DPI", sensor.name())
         };
         section_card(ui, pal, "DPI Stages", &dpi_subtitle, |ui| {
+            // Column headers aligned with the stage rows.
+            Frame::new()
+                .inner_margin(Margin::symmetric(8, 2))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let dpi_w = dpi_column_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = DPI_COL_GAP;
+                        dpi_header_cell(ui, pal, "Active", DPI_COL_ACTIVE);
+                        dpi_header_cell(ui, pal, "On", DPI_COL_ON);
+                        dpi_header_cell(ui, pal, "Stage", DPI_COL_STAGE);
+                        dpi_header_cell(ui, pal, "DPI", dpi_w);
+                        dpi_header_cell(ui, pal, "Color", DPI_COL_COLOR);
+                    });
+                });
+            hairline(ui, pal);
+            ui.add_space(6.0);
             for i in 0..DPI_STAGE_COUNT {
                 self.dpi_row(ui, pal, i, sensor);
                 if i + 1 < DPI_STAGE_COUNT {
-                    ui.add_space(2.0);
-                    hairline(ui, pal);
-                    ui.add_space(2.0);
+                    ui.add_space(4.0);
                 }
             }
         });
@@ -1678,29 +1673,22 @@ impl In9App {
             ui,
             pal,
             "Sensor & Power",
-            "Lift-off distance, click debounce and power behaviour.",
+            "Lift-off distance, debounce and power.",
             |ui| {
                 // LOD height.
-                setting_row(
-                    ui,
-                    pal,
-                    "LOD Height",
-                    "Lift-off distance in millimetres.",
-                    220.0,
-                    |ui| {
-                        let mut lod = self.config.lod_mm;
-                        if segmented(
-                            ui,
-                            pal,
-                            220.0,
-                            32.0,
-                            &[(1u8, "1 mm"), (2u8, "2 mm")],
-                            &mut lod,
-                        ) {
-                            self.config.lod_mm = lod;
-                        }
-                    },
-                );
+                setting_row(ui, pal, "LOD Height", "Lift-off distance", 220.0, |ui| {
+                    let mut lod = self.config.lod_mm;
+                    if segmented(
+                        ui,
+                        pal,
+                        220.0,
+                        32.0,
+                        &[(1u8, "1 mm"), (2u8, "2 mm")],
+                        &mut lod,
+                    ) {
+                        self.config.lod_mm = lod;
+                    }
+                });
                 ui.add_space(12.0);
                 hairline(ui, pal);
                 ui.add_space(12.0);
@@ -1710,7 +1698,7 @@ impl In9App {
                     ui,
                     pal,
                     "Debounce Time",
-                    "Ignore contact bounce after a click (0–30 ms).",
+                    "Click debounce filter",
                     250.0,
                     |ui| {
                         let mut ms = self.config.debounce_ms as i32;
@@ -1739,7 +1727,7 @@ impl In9App {
                     ui,
                     pal,
                     "Sleep Timer",
-                    "Power down the sensor after inactivity (3–10 min).",
+                    "Sleep after inactivity",
                     250.0,
                     |ui| {
                         let mut minutes = self.config.powerdown_min as i32;
@@ -1768,7 +1756,7 @@ impl In9App {
                     ui,
                     pal,
                     "Lights Off While Moving",
-                    "Turn RGB lighting off while the mouse is in motion.",
+                    "Pause RGB while moving",
                     220.0,
                     |ui| {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1788,7 +1776,7 @@ impl In9App {
                     ui,
                     pal,
                     "Motion Wakeup",
-                    "Wake the mouse from sleep when it is moved.",
+                    "Wake on movement",
                     220.0,
                     |ui| {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1798,20 +1786,6 @@ impl In9App {
                             }
                         });
                     },
-                );
-                ui.add_space(12.0);
-                hairline(ui, pal);
-                ui.add_space(10.0);
-
-                ui.add(
-                    Label::new(
-                        RichText::new(
-                            "Angle Snap is not supported over USB by IN9 firmware: the vendor tool only stores it in its profile file, and no HID command transmits it.",
-                        )
-                        .size(11.5)
-                        .color(pal.muted),
-                    )
-                    .wrap(),
                 );
             },
         );
@@ -1830,117 +1804,134 @@ impl In9App {
 
         let mut active_clicked = false;
         let mut enable_clicked = false;
-        let row_width = ui.available_width();
 
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-
-            // Active stage radio.
-            let r = radio(ui, pal, active, true);
-            if r.clicked() {
-                active_clicked = true;
-            }
-
-            // Stage enable checkbox; the last enabled stage cannot be disabled.
-            let cb = checkbox(ui, pal, enabled, !is_last_enabled);
-            let cb = if is_last_enabled {
-                cb.on_hover_text("At least one DPI stage must stay enabled")
-            } else if !enabled {
-                cb.on_hover_text("Enable this stage (also selects it)")
+        Frame::new()
+            .fill(if active {
+                pal.accent_soft
             } else {
-                cb
-            };
-            if cb.clicked() {
-                enable_clicked = true;
-            }
+                Color32::TRANSPARENT
+            })
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(Margin::symmetric(8, 4))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let dpi_w = dpi_column_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = DPI_COL_GAP;
 
-            // Stage label.
-            let label_color = if enabled { pal.text } else { pal.faint };
-            ui.allocate_ui_with_layout(
-                egui::vec2(50.0, 26.0),
-                Layout::left_to_right(Align::Center),
-                |ui| {
-                    ui.set_min_width(50.0);
-                    ui.label(
-                        RichText::new(format!("Stage {}", i + 1))
-                            .size(12.5)
-                            .color(label_color),
-                    );
-                },
-            );
-
-            // Slider + value + swatch (disabled while the stage is off).
-            let fixed = 18.0 + 18.0 + 50.0 + 88.0 + 36.0 + 50.0 + 6.0 * 8.0;
-            let slider_w = (row_width - fixed - 6.0).max(90.0);
-            ui.add_enabled_ui(enabled, |ui| {
-                if sensor.uses_paw3325_table() {
-                    // Discrete 59-entry PAW3325 selector: one slider step per table entry.
-                    let idx = PAW3325_DPI_TABLE
-                        .iter()
-                        .position(|&v| v == dpi)
-                        .unwrap_or(0);
-                    let mut idx_i = idx as i32;
-                    let slider = egui::Slider::new(
-                        &mut idx_i,
-                        0..=(PAW3325_DPI_TABLE.len() as i32 - 1),
-                    )
-                    .step_by(1.0)
-                    .show_value(false)
-                    .custom_formatter(|v, _| {
-                        let i = (v.round() as usize).min(PAW3325_DPI_TABLE.len() - 1);
-                        format!("{} DPI", PAW3325_DPI_TABLE[i])
+                    // Active stage radio.
+                    let r = dpi_cell(ui, DPI_COL_ACTIVE, 26.0, |ui| {
+                        radio(ui, pal, active, true)
                     });
-                    if ui.add_sized([slider_w, 24.0], slider).changed() {
-                        let idx = idx_i.clamp(0, PAW3325_DPI_TABLE.len() as i32 - 1) as usize;
-                        dpi = PAW3325_DPI_TABLE[idx];
+                    if r.clicked() {
+                        active_clicked = true;
                     }
 
-                    let mut dpi_v = i32::from(dpi);
-                    let drag = egui::DragValue::new(&mut dpi_v)
-                        .range(i32::from(sensor.min_dpi())..=i32::from(sensor.max_dpi()))
-                        .speed(100.0)
-                        .max_decimals(0);
-                    if ui.add_sized([84.0, 26.0], drag).changed() {
-                        let clamped = dpi_v.clamp(
-                            i32::from(sensor.min_dpi()),
-                            i32::from(sensor.max_dpi()),
-                        ) as u16;
-                        dpi = sensor.snap_dpi(clamped);
-                    }
-                } else {
-                    // PAW3395: 50..=26000 DPI in 50-DPI steps.
-                    let mut dpi_i = dpi as i32;
-                    let slider = egui::Slider::new(&mut dpi_i, 50..=26000)
-                        .step_by(50.0)
-                        .show_value(false);
-                    if ui.add_sized([slider_w, 24.0], slider).changed() {
-                        let clamped = dpi_i.clamp(50, 26000) as u16;
-                        dpi = sensor.snap_dpi(clamped);
+                    // Stage enable checkbox; the last enabled stage cannot be disabled.
+                    let cb = dpi_cell(ui, DPI_COL_ON, 26.0, |ui| {
+                        checkbox(ui, pal, enabled, !is_last_enabled)
+                    });
+                    let cb = if is_last_enabled {
+                        cb.on_hover_text("At least one DPI stage must stay enabled")
+                    } else if !enabled {
+                        cb.on_hover_text("Enable this stage (also selects it)")
+                    } else {
+                        cb
+                    };
+                    if cb.clicked() {
+                        enable_clicked = true;
                     }
 
-                    let mut dpi_v = dpi as i32;
-                    let drag = egui::DragValue::new(&mut dpi_v)
-                        .range(50..=26000)
-                        .speed(50.0)
-                        .max_decimals(0);
-                    if ui.add_sized([84.0, 26.0], drag).changed() {
-                        let clamped = dpi_v.clamp(50, 26000) as u16;
-                        dpi = sensor.snap_dpi(clamped);
-                    }
-                }
+                    // Stage label.
+                    let label_color = if enabled { pal.text } else { pal.faint };
+                    dpi_cell(ui, DPI_COL_STAGE, 26.0, |ui| {
+                        ui.label(
+                            RichText::new(format!("Stage {}", i + 1))
+                                .size(FONT_BODY)
+                                .color(label_color),
+                        );
+                    });
 
-                let mut arr = color.to_array();
-                if ui.color_edit_button_srgb(&mut arr).changed() {
-                    color = Rgb::from_array(arr);
-                }
-                ui.label(
-                    RichText::new(color.to_hex())
-                        .monospace()
-                        .size(11.0)
-                        .color(pal.muted),
-                );
+                    // Slider + value (disabled while the stage is off).
+                    dpi_cell(ui, dpi_w, 26.0, |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let drag_w = 98.0;
+                        let slider_w = (dpi_w - drag_w - 8.0).max(60.0);
+                        ui.add_enabled_ui(enabled, |ui| {
+                            if sensor.uses_paw3325_table() {
+                                // Discrete 59-entry PAW3325 selector: one slider step per table entry.
+                                let idx = PAW3325_DPI_TABLE
+                                    .iter()
+                                    .position(|&v| v == dpi)
+                                    .unwrap_or(0);
+                                let mut idx_i = idx as i32;
+                                let slider = egui::Slider::new(
+                                    &mut idx_i,
+                                    0..=(PAW3325_DPI_TABLE.len() as i32 - 1),
+                                )
+                                .step_by(1.0)
+                                .show_value(false)
+                                .custom_formatter(|v, _| {
+                                    let i = (v.round() as usize)
+                                        .min(PAW3325_DPI_TABLE.len() - 1);
+                                    format!("{} DPI", PAW3325_DPI_TABLE[i])
+                                });
+                                if ui.add_sized([slider_w, 24.0], slider).changed() {
+                                    let idx = idx_i
+                                        .clamp(0, PAW3325_DPI_TABLE.len() as i32 - 1)
+                                        as usize;
+                                    dpi = PAW3325_DPI_TABLE[idx];
+                                }
+
+                                let mut dpi_v = i32::from(dpi);
+                                let drag = egui::DragValue::new(&mut dpi_v)
+                                    .range(
+                                        i32::from(sensor.min_dpi())
+                                            ..=i32::from(sensor.max_dpi()),
+                                    )
+                                    .speed(100.0)
+                                    .max_decimals(0)
+                                    .suffix(" DPI");
+                                if ui.add_sized([drag_w, 26.0], drag).changed() {
+                                    let clamped = dpi_v.clamp(
+                                        i32::from(sensor.min_dpi()),
+                                        i32::from(sensor.max_dpi()),
+                                    ) as u16;
+                                    dpi = sensor.snap_dpi(clamped);
+                                }
+                            } else {
+                                // PAW3395: 50..=26000 DPI in 50-DPI steps.
+                                let mut dpi_i = dpi as i32;
+                                let slider = egui::Slider::new(&mut dpi_i, 50..=26000)
+                                    .step_by(50.0)
+                                    .show_value(false);
+                                if ui.add_sized([slider_w, 24.0], slider).changed() {
+                                    let clamped = dpi_i.clamp(50, 26000) as u16;
+                                    dpi = sensor.snap_dpi(clamped);
+                                }
+
+                                let mut dpi_v = dpi as i32;
+                                let drag = egui::DragValue::new(&mut dpi_v)
+                                    .range(50..=26000)
+                                    .speed(50.0)
+                                    .max_decimals(0)
+                                    .suffix(" DPI");
+                                if ui.add_sized([drag_w, 26.0], drag).changed() {
+                                    let clamped = dpi_v.clamp(50, 26000) as u16;
+                                    dpi = sensor.snap_dpi(clamped);
+                                }
+                            }
+                        });
+                    });
+
+                    // Color swatch; hex is available on hover.
+                    dpi_cell(ui, DPI_COL_COLOR, 26.0, |ui| {
+                        ui.add_enabled_ui(enabled, |ui| {
+                            let _ = color_swatch(ui, pal, &mut color);
+                        });
+                    });
+                });
             });
-        });
 
         if active_clicked {
             self.config.active_dpi_stage = i as u8;
@@ -1970,103 +1961,113 @@ impl In9App {
     // -----------------------------------------------------------------------
 
     fn view_lighting(&mut self, ui: &mut Ui, pal: &Palette) {
-        // Effect card.
-        section_card(
-            ui,
-            pal,
-            "Lighting Effect",
-            "The IN9 applies one effect at a time. Use the master switch or pick any of the ten verified modes.",
-            |ui| {
-                setting_row(
-                    ui,
-                    pal,
-                    "Lighting Enabled",
-                    "Master switch for all RGB lighting (Off = mode 0).",
-                    220.0,
-                    |ui| {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let mut on = self.config.lighting.is_on();
-                            if toggle(ui, pal, &mut on, true).changed() {
-                                if on {
-                                    let mode = self.last_non_off_mode;
-                                    self.config.lighting.mode = if mode == LightingMode::Off {
-                                        LightingMode::ColorfulStreaming
-                                    } else {
-                                        mode
-                                    };
-                                } else {
-                                    if self.config.lighting.mode != LightingMode::Off {
-                                        self.last_non_off_mode = self.config.lighting.mode;
-                                    }
-                                    self.config.lighting.mode = LightingMode::Off;
-                                }
-                            }
-                        });
-                    },
+        // Effect card with the master Lighting switch in its header row.
+        card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Lighting")
+                        .size(FONT_HEADING)
+                        .strong()
+                        .color(pal.text),
                 );
-                ui.add_space(12.0);
-                hairline(ui, pal);
-                ui.add_space(14.0);
-
-                let gap = 8.0;
-                let col_w = ((ui.available_width() - gap) / 2.0).floor().max(120.0);
-                for chunk in LightingMode::ALL.chunks(2) {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = gap;
-                        for mode in chunk {
-                            let selected = self.config.lighting.mode == *mode;
-                            let resp =
-                                option_tile(ui, pal, mode.label(), selected, egui::vec2(col_w, 36.0));
-                            if resp.clicked() && !selected {
-                                self.config.lighting.mode = *mode;
-                                if *mode != LightingMode::Off {
-                                    self.last_non_off_mode = *mode;
-                                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let mut on = self.config.lighting.is_on();
+                    if toggle(ui, pal, &mut on, true).changed() {
+                        if on {
+                            let mode = self.last_non_off_mode;
+                            self.config.lighting.mode = if mode == LightingMode::Off {
+                                LightingMode::ColorfulStreaming
+                            } else {
+                                mode
+                            };
+                        } else {
+                            if self.config.lighting.mode != LightingMode::Off {
+                                self.last_non_off_mode = self.config.lighting.mode;
                             }
+                            self.config.lighting.mode = LightingMode::Off;
                         }
-                    });
-                    ui.add_space(gap);
-                }
-            },
-        );
+                    }
+                });
+            });
+            ui.add_space(4.0);
+            ui.add(
+                Label::new(
+                    RichText::new("Choose an effect.")
+                        .size(FONT_MUTED)
+                        .color(pal.muted),
+                )
+                .wrap(),
+            );
+            ui.add_space(14.0);
+
+            let lighting_on = self.config.lighting.is_on();
+            let gap = 8.0;
+            let col_w = ((ui.available_width() - gap * 2.0) / 3.0)
+                .floor()
+                .max(96.0);
+            let effects: [LightingMode; 9] = [
+                LightingMode::ColorfulStreaming,
+                LightingMode::Breathing,
+                LightingMode::Steady,
+                LightingMode::Neon,
+                LightingMode::Snake,
+                LightingMode::ColorfulSteady,
+                LightingMode::Flicker,
+                LightingMode::StarsTwinkle,
+                LightingMode::Wave,
+            ];
+            for chunk in effects.chunks(3) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for mode in chunk {
+                        let selected = lighting_on && self.config.lighting.mode == *mode;
+                        let resp = option_tile(
+                            ui,
+                            pal,
+                            mode.label(),
+                            selected,
+                            lighting_on,
+                            egui::vec2(col_w, 36.0),
+                        );
+                        if resp.clicked() && !selected {
+                            self.config.lighting.mode = *mode;
+                            self.last_non_off_mode = *mode;
+                        }
+                    }
+                });
+                ui.add_space(gap);
+            }
+        });
+
+        let mode = self.config.lighting.mode;
+        if mode == LightingMode::Off {
+            return;
+        }
         ui.add_space(14.0);
 
-        // Parameters card.
-        let mode = self.config.lighting.mode;
-        let subtitle = if mode == LightingMode::Off {
-            "Lighting is off. Turn it on or pick an effect above to adjust its parameters."
-        } else {
-            "Brightness and speed map to the IN9's four levels (sent as level + 1 nibbles)."
-        };
-        section_card(ui, pal, "Effect Parameters", subtitle, |ui| {
-            if mode == LightingMode::Off {
-                ui.label(
-                    RichText::new(format!(
-                        "Current effect: {} (mode {}).",
-                        mode.label(),
-                        mode.code()
-                    ))
-                    .size(12.5)
-                    .color(pal.muted),
-                );
-                return;
-            }
-
-            // Brightness (UI 1..=4 -> protocol 0..=3).
+        // Parameters card is only shown while lighting is enabled.
+        section_card(ui, pal, "Effect Parameters", "Adjust the active effect.", |ui| {
+            // Brightness (Low..Max maps to 0..=3).
             setting_row(
                 ui,
                 pal,
                 "Brightness",
-                "LED brightness level, 1 (dim) to 4 (bright).",
-                220.0,
+                "LED brightness",
+                260.0,
                 |ui| {
                     let mut b = self.config.lighting.brightness;
                     if segmented(
                         ui,
                         pal,
-                        220.0,
+                        260.0,
                         32.0,
-                        &[(0u8, "1"), (1u8, "2"), (2u8, "3"), (3u8, "4")],
+                        &[
+                            (0u8, "Low"),
+                            (1u8, "Medium"),
+                            (2u8, "High"),
+                            (3u8, "Max"),
+                        ],
                         &mut b,
                     ) {
                         self.config.lighting.brightness = b;
@@ -2077,21 +2078,26 @@ impl In9App {
             hairline(ui, pal);
             ui.add_space(12.0);
 
-            // Speed (UI 1..=4 -> protocol 0..=3).
+            // Speed (Slow..Max maps to 0..=3).
             setting_row(
                 ui,
                 pal,
                 "Speed",
-                "Animation speed, 1 (slow) to 4 (fast).",
-                220.0,
+                "Animation speed",
+                260.0,
                 |ui| {
                     let mut s = self.config.lighting.speed;
                     if segmented(
                         ui,
                         pal,
-                        220.0,
+                        260.0,
                         32.0,
-                        &[(0u8, "1"), (1u8, "2"), (2u8, "3"), (3u8, "4")],
+                        &[
+                            (0u8, "Slow"),
+                            (1u8, "Normal"),
+                            (2u8, "Fast"),
+                            (3u8, "Max"),
+                        ],
                         &mut s,
                     ) {
                         self.config.lighting.speed = s;
@@ -2107,14 +2113,14 @@ impl In9App {
                     ui,
                     pal,
                     "Direction",
-                    "Flow direction for Colorful Streaming.",
-                    220.0,
+                    "Flow direction",
+                    240.0,
                     |ui| {
                         let mut d = self.config.lighting.direction;
                         if segmented(
                             ui,
                             pal,
-                            220.0,
+                            240.0,
                             32.0,
                             &[(0u8, "Forward"), (1u8, "Reverse")],
                             &mut d,
@@ -2135,103 +2141,89 @@ impl In9App {
     }
 
     fn lighting_colors_editor(&mut self, ui: &mut Ui, pal: &Palette, mode: LightingMode) {
+        let caption = match mode {
+            LightingMode::Breathing => "1 to 7 colors",
+            LightingMode::Steady => "Single color",
+            LightingMode::Flicker => "Two colors",
+            LightingMode::ColorfulSteady => "Seven colors",
+            _ => "",
+        };
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Colors").size(13.5).color(pal.text));
+            ui.label(RichText::new("Colors").size(FONT_BODY).color(pal.text));
+            if !caption.is_empty() {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(RichText::new(caption).size(FONT_MUTED).color(pal.muted));
+                });
+            }
+        });
+        ui.add_space(8.0);
+
+        let mut breath_add = false;
+        let mut breath_remove = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
             match mode {
                 LightingMode::Breathing => {
                     let count = self.config.lighting.breathing.colors.len();
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let plus = paint_button(
-                            ui,
-                            pal,
-                            "+",
-                            BtnKind::Secondary,
-                            count < 7,
-                            egui::vec2(28.0, 24.0),
-                        )
-                        .on_disabled_hover_text("Breathing supports up to 7 colors");
-                        if plus.clicked() {
-                            let c = default_breath_color(count);
-                            self.config.lighting.breathing.colors.push(c);
-                        }
-                        ui.label(
-                            RichText::new(format!("{count} / 7"))
-                                .size(12.0)
-                                .color(pal.muted),
-                        );
-                        let minus = paint_button(
-                            ui,
-                            pal,
-                            "-",
-                            BtnKind::Secondary,
-                            count > 1,
-                            egui::vec2(28.0, 24.0),
-                        )
-                        .on_disabled_hover_text("Breathing needs at least 1 color");
-                        if minus.clicked() {
-                            self.config.lighting.breathing.colors.pop();
-                        }
-                    });
+                    for color in self.config.lighting.breathing.colors.iter_mut() {
+                        let _ = color_swatch(ui, pal, color);
+                    }
+                    let minus = paint_button(
+                        ui,
+                        pal,
+                        "-",
+                        BtnKind::Secondary,
+                        count > 1,
+                        egui::vec2(28.0, 24.0),
+                    )
+                    .on_disabled_hover_text("Breathing needs at least 1 color");
+                    if minus.clicked() {
+                        breath_remove = true;
+                    }
+                    ui.label(
+                        RichText::new(format!("{count} / 7"))
+                            .size(FONT_MUTED)
+                            .color(pal.muted),
+                    );
+                    let plus = paint_button(
+                        ui,
+                        pal,
+                        "+",
+                        BtnKind::Secondary,
+                        count < 7,
+                        egui::vec2(28.0, 24.0),
+                    )
+                    .on_disabled_hover_text("Breathing supports up to 7 colors");
+                    if plus.clicked() {
+                        breath_add = true;
+                    }
                 }
                 LightingMode::Steady => {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(
-                            RichText::new("Single color").size(11.5).color(pal.muted),
-                        );
-                    });
+                    let _ = color_swatch(ui, pal, &mut self.config.lighting.steady.color);
                 }
                 LightingMode::Flicker => {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(
-                            RichText::new("Alternates between two colors")
-                                .size(11.5)
-                                .color(pal.muted),
-                        );
-                    });
+                    let [c0, c1] = &mut self.config.lighting.flicker.colors;
+                    let _ = color_swatch(ui, pal, c0);
+                    let _ = color_swatch(ui, pal, c1);
                 }
                 LightingMode::ColorfulSteady => {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(
-                            RichText::new("Seven fixed slots").size(11.5).color(pal.muted),
-                        );
-                    });
+                    for color in self.config.lighting.colorful_steady.colors.iter_mut() {
+                        let _ = color_swatch(ui, pal, color);
+                    }
                 }
                 _ => {}
             }
         });
-        ui.add_space(10.0);
-
-        match mode {
-            LightingMode::Breathing => {
-                let colors = &mut self.config.lighting.breathing.colors;
-                for (i, c) in colors.iter_mut().enumerate() {
-                    color_row(ui, pal, &format!("Color {}", i + 1), c);
-                }
-                ui.add_space(2.0);
-                ui.add(
-                    Label::new(
-                        RichText::new("Breathing cycles through 1 to 7 colors. Use + / - above to change how many.")
-                            .size(11.5)
-                            .color(pal.muted),
-                    )
-                    .wrap(),
-                );
-            }
-            LightingMode::Steady => {
-                color_row(ui, pal, "Color", &mut self.config.lighting.steady.color);
-            }
-            LightingMode::Flicker => {
-                let [c0, c1] = &mut self.config.lighting.flicker.colors;
-                color_row(ui, pal, "Color 1", c0);
-                color_row(ui, pal, "Color 2", c1);
-            }
-            LightingMode::ColorfulSteady => {
-                let colors = &mut self.config.lighting.colorful_steady.colors;
-                for (i, c) in colors.iter_mut().enumerate() {
-                    color_row(ui, pal, &format!("Slot {}", i + 1), c);
-                }
-            }
-            _ => {}
+        if breath_add {
+            let count = self.config.lighting.breathing.colors.len();
+            self.config
+                .lighting
+                .breathing
+                .colors
+                .push(default_breath_color(count));
+        }
+        if breath_remove {
+            self.config.lighting.breathing.colors.pop();
         }
     }
 
@@ -2251,7 +2243,7 @@ impl In9App {
                     ui.set_width(ui.available_width());
                     ui.label(
                         RichText::new("Left Click is not assigned")
-                            .size(13.5)
+                            .size(FONT_HEADING)
                             .strong()
                             .color(pal.warning_fg),
                     );
@@ -2261,7 +2253,7 @@ impl In9App {
                             RichText::new(
                                 "At least one button must stay bound to Left Click. Saving and applying are disabled until you assign it again.",
                             )
-                            .size(12.5)
+                            .size(FONT_BODY)
                             .color(pal.text),
                         )
                         .wrap(),
@@ -2274,44 +2266,15 @@ impl In9App {
             ui,
             pal,
             "Button Bindings",
-            "Choose an action for each physical button. Wire IDs follow the IN9 firmware layout: ID 3 is Backward and ID 4 is Forward.",
+            "Assign an action to each button.",
             |ui| {
-                for wire_id in 0..BUTTON_COUNT as u8 {
+                for (idx, wire_id) in BUTTON_DISPLAY_ORDER.into_iter().enumerate() {
                     self.button_row(ui, pal, wire_id);
-                    if wire_id + 1 < BUTTON_COUNT as u8 {
-                        ui.add_space(6.0);
+                    if idx + 1 < BUTTON_COUNT {
+                        ui.add_space(4.0);
                         hairline(ui, pal);
-                        ui.add_space(6.0);
+                        ui.add_space(4.0);
                     }
-                }
-            },
-        );
-        ui.add_space(14.0);
-
-        // Compact reference of the wire order so the swap is explicit.
-        section_card(
-            ui,
-            pal,
-            "Wire Order",
-            "The vendor tool swaps profile slots 3 and 4 before sending, so the mouse receives:",
-            |ui| {
-                for wire_id in 0..BUTTON_COUNT as u8 {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(format!("ID {wire_id}"))
-                                .monospace()
-                                .size(11.5)
-                                .color(pal.faint),
-                        );
-                        let name = button_name(wire_id);
-                        ui.label(RichText::new(name).size(12.5).strong().color(pal.text));
-                        let default_action = default_button_label(wire_id);
-                        ui.label(
-                            RichText::new(format!("default: {default_action}"))
-                                .size(12.0)
-                                .color(pal.muted),
-                        );
-                    });
                 }
             },
         );
@@ -2325,121 +2288,116 @@ impl In9App {
             .buttons
             .get(wire_id)
             .unwrap_or(ButtonAction::Disable);
-        let name = BUTTON_LABELS
-            .get(wire_id as usize)
-            .copied()
-            .unwrap_or("Button");
+        let name = button_name(wire_id);
+        debug_assert_eq!(BUTTON_LABELS[wire_id as usize], name);
 
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), 34.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
 
-            // Label column.
-            ui.allocate_ui_with_layout(
-                egui::vec2(80.0, 38.0),
-                Layout::top_down(Align::Min),
-                |ui| {
-                    ui.set_min_width(80.0);
-                    ui.set_max_width(80.0);
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    ui.label(RichText::new(name).size(13.5).color(pal.text));
-                    ui.label(
-                        RichText::new(format!("ID {wire_id}"))
-                            .monospace()
-                            .size(10.5)
-                            .color(pal.faint),
-                    );
-                },
-            );
+                // Label column.
+                ui.allocate_ui_with_layout(
+                    egui::vec2(96.0, 34.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.set_min_width(96.0);
+                        ui.set_max_width(96.0);
+                        ui.label(RichText::new(name).size(FONT_BODY).color(pal.text));
+                    },
+                );
 
-            // Action kind dropdown.
-            let old_kind = ActionKind::of(action);
-            let mut new_kind = old_kind;
-            egui::ComboBox::from_id_salt(("button_kind", wire_id))
-                .width(130.0)
-                .height(320.0)
-                .selected_text(old_kind.label())
-                .show_ui(ui, |ui| {
-                    for kind in ActionKind::ALL {
-                        ui.selectable_value(&mut new_kind, kind, kind.label());
-                    }
-                });
-            if new_kind != old_kind {
-                action = new_kind.convert(action);
-            }
+                // Action kind dropdown.
+                let old_kind = ActionKind::of(action);
+                let mut new_kind = old_kind;
+                egui::ComboBox::from_id_salt(("button_kind", wire_id))
+                    .width(130.0)
+                    .height(320.0)
+                    .selected_text(old_kind.label())
+                    .show_ui(ui, |ui| {
+                        for kind in ActionKind::ALL {
+                            ui.selectable_value(&mut new_kind, kind, kind.label());
+                        }
+                    });
+                if new_kind != old_kind {
+                    action = new_kind.convert(action);
+                }
 
-            // Inline parameters.
-            match action {
-                ButtonAction::DpiLock(mut dpi) => {
-                    let old = dpi;
-                    egui::ComboBox::from_id_salt(("dpi_lock", wire_id))
-                        .width(104.0)
-                        .selected_text(format!("{dpi} DPI"))
-                        .show_ui(ui, |ui| {
-                            for value in (200..=1200).step_by(100) {
-                                ui.selectable_value(&mut dpi, value, format!("{value} DPI"));
-                            }
-                        });
-                    if dpi != old {
-                        action = ButtonAction::DpiLock(dpi);
+                // Inline parameters.
+                match action {
+                    ButtonAction::DpiLock(mut dpi) => {
+                        let old = dpi;
+                        egui::ComboBox::from_id_salt(("dpi_lock", wire_id))
+                            .width(104.0)
+                            .selected_text(format!("{dpi} DPI"))
+                            .show_ui(ui, |ui| {
+                                for value in (200..=1200).step_by(100) {
+                                    ui.selectable_value(&mut dpi, value, format!("{value} DPI"));
+                                }
+                            });
+                        if dpi != old {
+                            action = ButtonAction::DpiLock(dpi);
+                        }
                     }
-                }
-                ButtonAction::FireKey {
-                    mut interval,
-                    mut count,
-                } => {
-                    let old = (interval, count);
-                    let interval_resp = ui.add_sized(
-                        [124.0, 26.0],
-                        egui::DragValue::new(&mut interval)
-                            .range(5..=255)
-                            .speed(1.0)
-                            .prefix("Interval ")
-                            .suffix(" ms"),
-                    );
-                    let count_resp = ui.add_sized(
-                        [96.0, 26.0],
-                        egui::DragValue::new(&mut count)
-                            .range(0..=255)
-                            .speed(1.0)
-                            .prefix("Loops "),
-                    );
-                    if interval_resp.changed() || count_resp.changed() {
-                        action = ButtonAction::FireKey { interval, count };
+                    ButtonAction::FireKey {
+                        mut interval,
+                        mut count,
+                    } => {
+                        let interval_resp = ui.add_sized(
+                            [124.0, 26.0],
+                            egui::DragValue::new(&mut interval)
+                                .range(5..=255)
+                                .speed(1.0)
+                                .prefix("Interval ")
+                                .suffix(" ms"),
+                        );
+                        let count_resp = ui
+                            .add_sized(
+                                [96.0, 26.0],
+                                egui::DragValue::new(&mut count)
+                                    .range(0..=255)
+                                    .speed(1.0)
+                                    .prefix("Loops "),
+                            )
+                            .on_hover_text("0 loops = repeat while held");
+                        if interval_resp.changed() || count_resp.changed() {
+                            action = ButtonAction::FireKey { interval, count };
+                        }
                     }
-                    let _ = old;
-                }
-                ButtonAction::Media(mut media) => {
-                    let old = media;
-                    egui::ComboBox::from_id_salt(("media_action", wire_id))
-                        .width(170.0)
-                        .selected_text(media.label())
-                        .show_ui(ui, |ui| {
-                            for m in MediaAction::ALL {
-                                ui.selectable_value(&mut media, m, m.label());
-                            }
-                        });
-                    if media != old {
-                        action = ButtonAction::Media(media);
+                    ButtonAction::Media(mut media) => {
+                        let old = media;
+                        egui::ComboBox::from_id_salt(("media_action", wire_id))
+                            .width(170.0)
+                            .selected_text(media.label())
+                            .show_ui(ui, |ui| {
+                                for m in MediaAction::ALL {
+                                    ui.selectable_value(&mut media, m, m.label());
+                                }
+                            });
+                        if media != old {
+                            action = ButtonAction::Media(media);
+                        }
                     }
-                }
-                ButtonAction::Shortcut(mut shortcut) => {
-                    let old = shortcut;
-                    egui::ComboBox::from_id_salt(("shortcut_action", wire_id))
-                        .width(220.0)
-                        .height(320.0)
-                        .selected_text(shortcut.label())
-                        .show_ui(ui, |ui| {
-                            for s in ShortcutAction::ALL {
-                                ui.selectable_value(&mut shortcut, s, s.label());
-                            }
-                        });
-                    if shortcut != old {
-                        action = ButtonAction::Shortcut(shortcut);
+                    ButtonAction::Shortcut(mut shortcut) => {
+                        let old = shortcut;
+                        egui::ComboBox::from_id_salt(("shortcut_action", wire_id))
+                            .width(220.0)
+                            .height(320.0)
+                            .selected_text(shortcut.label())
+                            .show_ui(ui, |ui| {
+                                for s in ShortcutAction::ALL {
+                                    ui.selectable_value(&mut shortcut, s, s.label());
+                                }
+                            });
+                        if shortcut != old {
+                            action = ButtonAction::Shortcut(shortcut);
+                        }
                     }
+                    _ => {}
                 }
-                _ => {}
-            }
-        });
+            },
+        );
 
         self.config.buttons.set(wire_id, action);
     }
@@ -2451,55 +2409,65 @@ impl In9App {
     fn view_config(&mut self, ui: &mut Ui, pal: &Palette) {
         let can_save = self.config.validate().is_ok() && self.busy != Some(Busy::Applying);
         let file_exists = self.config_path.exists();
+        let shown_path = display_path(&self.config_path);
+        let (status, status_color) = if self.dirty {
+            ("Unsaved changes", pal.warning_fg)
+        } else if file_exists {
+            ("Saved", pal.success_fg)
+        } else {
+            ("Using factory defaults", pal.muted)
+        };
 
         section_card(
             ui,
             pal,
             "Configuration File",
-            "Settings are stored locally as plain TOML. Nothing leaves this machine.",
+            "Stored locally as plain TOML.",
             |ui| {
                 Frame::new()
                     .fill(pal.card_alt)
-                    .stroke(Stroke::new(1.0_f32, pal.border))
                     .corner_radius(CornerRadius::same(6))
-                    .inner_margin(Margin::symmetric(10, 8))
+                    .inner_margin(Margin::symmetric(10, 6))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.add(
-                            Label::new(
-                                RichText::new(self.config_path.display().to_string())
-                                    .monospace()
-                                    .size(12.0)
-                                    .color(pal.text),
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            let path_w = (ui.available_width() - 64.0).max(60.0);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(path_w, 24.0),
+                                Layout::left_to_right(Align::Center),
+                                |ui| {
+                                    ui.set_min_width(path_w);
+                                    ui.set_max_width(path_w);
+                                    ui.add(
+                                        Label::new(
+                                            RichText::new(&shown_path)
+                                                .monospace()
+                                                .size(FONT_BODY)
+                                                .color(pal.text),
+                                        )
+                                        .truncate(),
+                                    );
+                                },
+                            );
+                            if paint_button(
+                                ui,
+                                pal,
+                                "Copy",
+                                BtnKind::Secondary,
+                                true,
+                                egui::vec2(56.0, 24.0),
                             )
-                            .wrap(),
-                        );
-                        ui.add_space(2.0);
-                        ui.label(
-                            RichText::new(format!(
-                                "Shown as {} — override with --config <PATH>.",
-                                display_path(&self.config_path)
-                            ))
-                            .size(11.0)
-                            .color(pal.muted),
-                        );
+                            .clicked()
+                            {
+                                ui.ctx().copy_text(shown_path.clone());
+                                self.toast = Some(Toast::success("Copied path"));
+                            }
+                        });
                     });
 
                 ui.add_space(8.0);
-                let (status, status_color) = if self.dirty {
-                    (
-                        "Unsaved changes — save to disk or apply to the mouse.".to_string(),
-                        pal.warning_fg,
-                    )
-                } else if file_exists {
-                    ("Saved on disk.".to_string(), pal.muted)
-                } else {
-                    (
-                        "No file written yet — showing built-in factory defaults.".to_string(),
-                        pal.muted,
-                    )
-                };
-                ui.add(Label::new(RichText::new(status).size(11.5).color(status_color)).wrap());
+                ui.label(RichText::new(status).size(FONT_MUTED).color(status_color));
 
                 ui.add_space(12.0);
                 ui.horizontal_wrapped(|ui| {
@@ -2507,10 +2475,10 @@ impl In9App {
                     let save = paint_button(
                         ui,
                         pal,
-                        "Save to Disk",
+                        "Save",
                         BtnKind::Primary,
                         can_save,
-                        egui::vec2(124.0, 34.0),
+                        egui::vec2(92.0, 32.0),
                     );
                     let save = if !can_save {
                         save.on_disabled_hover_text(
@@ -2525,10 +2493,10 @@ impl In9App {
                     if paint_button(
                         ui,
                         pal,
-                        "Reload from Disk",
+                        "Reload",
                         BtnKind::Outline,
                         self.busy.is_none(),
-                        egui::vec2(140.0, 34.0),
+                        egui::vec2(92.0, 32.0),
                     )
                     .clicked()
                     {
@@ -2537,10 +2505,10 @@ impl In9App {
                     if paint_button(
                         ui,
                         pal,
-                        "Reset to Factory Defaults",
+                        "Reset Defaults",
                         BtnKind::Outline,
                         true,
-                        egui::vec2(188.0, 34.0),
+                        egui::vec2(140.0, 32.0),
                     )
                     .clicked()
                     {
@@ -2553,114 +2521,117 @@ impl In9App {
 
         // Read-only TOML preview.
         let toml_text = self.config.to_toml();
-        section_card(
-            ui,
-            pal,
-            "TOML Preview",
-            "Live, read-only view of what is written to config.toml.",
-            |ui| {
-                Frame::new()
-                    .fill(pal.card_alt)
-                    .stroke(Stroke::new(1.0_f32, pal.border))
-                    .corner_radius(CornerRadius::same(6))
-                    .inner_margin(Margin::same(12))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ScrollArea::both()
-                            .id_salt("toml_preview_scroll")
-                            .max_height(260.0)
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                ui.add(
-                                    Label::new(
-                                        RichText::new(&toml_text)
-                                            .monospace()
-                                            .size(11.5)
-                                            .color(pal.text),
-                                    )
-                                    .selectable(true)
-                                    .wrap_mode(TextWrapMode::Extend),
-                                );
-                            });
-                    });
-            },
-        );
-        ui.add_space(14.0);
-
-        // CLI & udev quick reference.
-        section_card(
-            ui,
-            pal,
-            "CLI & udev Quick Reference",
-            "Everything the GUI does is also available from the terminal, with --dry-run for a device-free preview.",
-            |ui| {
-                let entries: [(&str, &str); 9] = [
-                    (
-                        "sudo ./install-udev.sh",
-                        "Install the udev rule (TAG+=\"uaccess\") for 248a:5b2e and 248a:5b2f, then reconnect the mouse.",
-                    ),
-                    (
-                        "inphic-in9 status",
-                        "Show connection mode, hidraw path, sensor chip, battery and charging state.",
-                    ),
-                    (
-                        "inphic-in9 apply",
-                        "Apply config.toml to the mouse (alias: --dry-run to print the 33-byte hex packets).",
-                    ),
-                    (
-                        "inphic-in9 set-polling 1000",
-                        "Set the polling rate: 125, 250, 500 or 1000 Hz.",
-                    ),
-                    (
-                        "inphic-in9 set-dpi --active 3 --mask 3f 500 800 1200 1600 2500 2600",
-                        "Set DPI stages (1–8 values, padded), enable mask and active stage.",
-                    ),
-                    (
-                        "inphic-in9 set-light wave --brightness 2 --speed 3",
-                        "Change the lighting effect; use 'off' to disable lighting. Add --colors ff0000,00ff00 for color modes.",
-                    ),
-                    (
-                        "inphic-in9 set-lod 1",
-                        "Set lift-off distance (1 or 2 mm). Also: set-debounce, set-powerdown, set-motion-wakeup.",
-                    ),
-                    (
-                        "inphic-in9 set-button forward firekey:50:3",
-                        "Rebind a button (0..5 or left/right/middle/backward/forward/dpi) to an action such as dpilock:800, media:play_pause, threeclick, dpi+, disable.",
-                    ),
-                    (
-                        "inphic-in9 reset",
-                        "Save factory defaults and apply them to the mouse.",
-                    ),
-                ];
-                for (i, (cmd, desc)) in entries.iter().enumerate() {
-                    Frame::new()
-                        .fill(pal.card_alt)
-                        .stroke(Stroke::new(1.0_f32, pal.border))
-                        .corner_radius(CornerRadius::same(5))
-                        .inner_margin(Margin::symmetric(8, 5))
+        egui::CollapsingHeader::new(
+            RichText::new("View config.toml")
+                .size(FONT_BODY)
+                .color(pal.text),
+        )
+        .default_open(false)
+        .show(ui, |ui| {
+            ui.add_space(6.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if paint_button(
+                    ui,
+                    pal,
+                    "Copy TOML",
+                    BtnKind::Secondary,
+                    true,
+                    egui::vec2(96.0, 26.0),
+                )
+                .clicked()
+                {
+                    ui.ctx().copy_text(toml_text.clone());
+                    self.toast = Some(Toast::success("Copied TOML"));
+                }
+            });
+            ui.add_space(6.0);
+            Frame::new()
+                .fill(pal.card_alt)
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(Margin::same(12))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ScrollArea::both()
+                        .id_salt("toml_preview_scroll")
+                        .max_height(260.0)
+                        .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
                             ui.add(
                                 Label::new(
-                                    RichText::new(*cmd)
+                                    RichText::new(&toml_text)
                                         .monospace()
-                                        .size(11.5)
+                                        .size(FONT_MUTED)
                                         .color(pal.text),
                                 )
                                 .selectable(true)
-                                .wrap(),
+                                .wrap_mode(TextWrapMode::Extend),
                             );
                         });
-                    ui.add_space(3.0);
-                    ui.add(
-                        Label::new(RichText::new(*desc).size(11.5).color(pal.muted)).wrap(),
-                    );
-                    if i + 1 < entries.len() {
-                        ui.add_space(10.0);
-                    }
-                }
-            },
-        );
+                });
+        });
+
+        ui.add_space(14.0);
+
+        // Device permissions helper (only needed when the udev rule is missing).
+        egui::CollapsingHeader::new(
+            RichText::new("Device permissions")
+                .size(FONT_BODY)
+                .color(pal.text),
+        )
+        .default_open(false)
+        .show(ui, |ui| {
+            ui.add_space(6.0);
+            Frame::new()
+                .fill(pal.card_alt)
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(Margin::symmetric(10, 5))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let cmd_w = (ui.available_width() - 64.0).max(120.0);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(cmd_w, 24.0),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.set_min_width(cmd_w);
+                                ui.set_max_width(cmd_w);
+                                ui.add(
+                                    Label::new(
+                                        RichText::new("sudo ./install-udev.sh")
+                                            .monospace()
+                                            .size(FONT_BODY)
+                                            .color(pal.text),
+                                    )
+                                    .truncate(),
+                                );
+                            },
+                        );
+                        if paint_button(
+                            ui,
+                            pal,
+                            "Copy",
+                            BtnKind::Secondary,
+                            true,
+                            egui::vec2(56.0, 24.0),
+                        )
+                        .clicked()
+                        {
+                            ui.ctx().copy_text("sudo ./install-udev.sh".to_string());
+                            self.toast = Some(Toast::success("Copied command"));
+                        }
+                    });
+                });
+            ui.add_space(4.0);
+            ui.add(
+                Label::new(
+                    RichText::new("Run once from the project folder, then reconnect the mouse.")
+                        .size(FONT_MUTED)
+                        .color(pal.muted),
+                )
+                .wrap(),
+            );
+        });
     }
 }
 
@@ -2724,12 +2695,9 @@ fn nav_button(ui: &mut Ui, pal: &Palette, label: &str, selected: bool) -> Respon
         egui::pos2(rect.left() + 12.0, rect.center().y),
         Align2::LEFT_CENTER,
         label,
-        FontId::proportional(13.5),
+        FontId::proportional(FONT_BODY),
         text_color,
     );
-    if hovered {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
     resp
 }
 
@@ -2758,7 +2726,7 @@ fn draw_toast(ui: &mut Ui, pal: &Palette, toast: &Toast) {
                 ui.add(
                     Label::new(
                         RichText::new(format!("{label}: {}", toast.text))
-                            .size(12.5)
+                            .size(FONT_BODY)
                             .color(fg),
                     )
                     .wrap(),
@@ -2777,7 +2745,7 @@ fn draw_permission_banner(ui: &mut Ui, pal: &Palette, path: &str, retry: &mut bo
             ui.set_width(ui.available_width());
             ui.label(
                 RichText::new("Permission required to open the mouse")
-                    .size(14.0)
+                    .size(FONT_HEADING)
                     .strong()
                     .color(pal.warning_fg),
             );
@@ -2787,23 +2755,22 @@ fn draw_permission_banner(ui: &mut Ui, pal: &Palette, path: &str, retry: &mut bo
                     RichText::new(format!(
                         "{path} exists but your user cannot open it. Run this once from the project directory, then reconnect the mouse:"
                     ))
-                    .size(12.5)
+                    .size(FONT_BODY)
                     .color(pal.text),
                 )
                 .wrap(),
             );
             ui.add_space(8.0);
             Frame::new()
-                .fill(pal.card)
-                .stroke(Stroke::new(1.0_f32, pal.warning_border))
-                .corner_radius(CornerRadius::same(5))
+                .fill(pal.card_alt)
+                .corner_radius(CornerRadius::same(6))
                 .inner_margin(Margin::symmetric(9, 5))
                 .show(ui, |ui| {
                     ui.add(
                         Label::new(
                             RichText::new("sudo ./install-udev.sh")
                                 .monospace()
-                                .size(12.5)
+                                .size(FONT_BODY)
                                 .color(pal.text),
                         )
                         .selectable(true),
@@ -2822,7 +2789,7 @@ fn draw_permission_banner(ui: &mut Ui, pal: &Palette, path: &str, retry: &mut bo
                         RichText::new(
                             "The udev rule uses TAG+=\"uaccess\" for 248a:5b2e (wired) and 248a:5b2f (wireless).",
                         )
-                        .size(11.5)
+                        .size(FONT_MUTED)
                         .color(pal.muted),
                     )
                     .wrap(),
@@ -2850,7 +2817,7 @@ fn draw_disconnected_banner(ui: &mut Ui, pal: &Palette, retry: &mut bool) {
                         RichText::new(
                             "No Inphic IN9 detected. Connect it over USB (248a:5b2e) or the 2.4 GHz dongle (248a:5b2f), then refresh. You can still edit and save settings offline.",
                         )
-                        .size(12.5)
+                        .size(FONT_MUTED)
                         .color(pal.muted),
                     )
                     .wrap(),
@@ -2865,23 +2832,22 @@ fn draw_disconnected_banner(ui: &mut Ui, pal: &Palette, retry: &mut bool) {
         });
 }
 
-fn default_button_label(wire_id: u8) -> &'static str {
-    let defaults = ButtonsConfig::default();
-    let action = defaults.get(wire_id).unwrap_or(crate::protocol::ButtonAction::Disable);
-    match action {
-        crate::protocol::ButtonAction::LeftClick => "Left Click",
-        crate::protocol::ButtonAction::RightClick => "Right Click",
-        crate::protocol::ButtonAction::MiddleClick => "Middle Click",
-        crate::protocol::ButtonAction::Backward => "Backward",
-        crate::protocol::ButtonAction::Forward => "Forward",
-        crate::protocol::ButtonAction::DpiLoop => "DPI Loop",
-        _ => "Custom",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn button_display_order_matches_protocol_names() {
+        let names: Vec<&str> = BUTTON_DISPLAY_ORDER
+            .iter()
+            .map(|&wire_id| button_name(wire_id))
+            .collect();
+        assert_eq!(
+            names,
+            ["Left", "Right", "Middle", "Forward", "Backward", "DPI"]
+        );
+        assert_eq!(BUTTON_DISPLAY_ORDER, [0, 1, 2, 4, 3, 5]);
+    }
 
     #[test]
     fn palettes_are_distinct_and_accent_is_calm_blue() {
