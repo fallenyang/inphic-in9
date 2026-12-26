@@ -127,31 +127,28 @@ Run with no subcommand:
 - **Sidebar:** device photo, "Inphic IN9", connection badge
   (`USB Wired` / `2.4GHz Wireless` / `Disconnected` / `Permission Denied`),
   sensor chip label, battery + charging indicator, Refresh; navigation for
-  **DPI & Sensor**, **Lighting**, **Buttons**, **Config**; footer with the
+  **DPI & Sensor**, **Lighting**, and **Buttons**; footer with the
   Light/Dark toggle, **Reset Defaults**, and **Apply to Mouse**.
 - **DPI & Sensor:** polling rate segmented control; 8 DPI rows with active
   radio, enable checkbox (the last enabled stage cannot be disabled), slider,
   snapped numeric value, and RGB swatch picker; LOD height, debounce, sleep
-  timer, lights-off-while-moving, and motion wake-up. A muted note explains
-  that Angle Snap has no HID command in IN9 firmware.
-- **Lighting:** master switch and a grid of all 10 modes; brightness (1–4),
-  speed (1–4), direction for Colorful Streaming, and color pickers per mode
-  (1 for Steady, 2 for Flicker, 1–7 with `+`/`-` for Breathing, 7 for Colorful
-  Steady).
-- **Buttons:** one row per physical button (wire IDs 0–5), action dropdown with
-  inline controls for DPI Lock, Fire Key (interval 5–255 ms, loops 0–255),
-  Media, and Shortcut. A calm warning banner appears and Save/Apply are
-  disabled if no button is bound to Left Click.
-- **Config:** config file path, Save to Disk / Reload from Disk / Reset to
-  Factory Defaults, a read-only monospace TOML preview, and a CLI/udev quick
-  reference.
+  timer, lights-off-while-moving, and motion wake-up.
+- **Lighting:** master switch and a grid of the 9 effects; brightness
+  (`Low`–`Max`), speed (`Slow`–`Max`), direction for Colorful Streaming, and
+  inline color swatches per mode (1 for Steady, 2 for Flicker, 1–7 with `+`/`-`
+  for Breathing, 7 for Colorful Steady).
+- **Buttons:** one row per physical button (`Left`, `Right`, `Middle`,
+  `Forward`, `Backward`, `DPI`), action dropdown with inline controls for DPI
+  Lock, Fire Key (interval 5–255 ms, loops 0–255), Media, and Shortcut. A calm
+  warning banner appears and Apply is disabled if no button is bound to Left
+  Click.
 - **Device status** is probed once on startup in a background thread. Apply
-  sends the full configuration on a background thread and refreshes the
-  battery/sensor readout afterwards.
+  sends the full configuration on a background thread, saves it locally to
+  `config.toml`, and refreshes the battery/sensor readout afterwards.
 
-> The GUI and CLI do **not** auto-save after Apply: use **Save to Disk** (or let
-> a CLI setter save) to persist. An "Unsaved changes" marker shows when the
-> in-memory configuration differs from what was last loaded/saved.
+> An "Unsaved changes" marker shows in the sidebar footer when in-memory edits
+> have not yet been applied. The CLI can also edit or inspect `config.toml`
+> directly.
 
 ---
 

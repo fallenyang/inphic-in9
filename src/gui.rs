@@ -15,10 +15,10 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use egui::{
     Align, Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Label, Layout, Margin, Rect,
-    Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextWrapMode, Ui, Vec2,
+    Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
 
-use crate::config::{display_path, Config, BUTTON_LABELS};
+use crate::config::{Config, BUTTON_LABELS};
 use crate::hid::{probe_device, ConnectionMode, In9Device, In9Error};
 use crate::protocol::{
     button_name, ChargingState, LightingMode, MediaAction, PollingRate, Rgb, SensorKind,
@@ -883,15 +883,13 @@ enum Section {
     DpiSensor,
     Lighting,
     Buttons,
-    Config,
 }
 
 impl Section {
-    const ALL: [Section; 4] = [
+    const ALL: [Section; 3] = [
         Section::DpiSensor,
         Section::Lighting,
         Section::Buttons,
-        Section::Config,
     ];
 
     fn label(self) -> &'static str {
@@ -899,7 +897,6 @@ impl Section {
             Section::DpiSensor => "DPI & Sensor",
             Section::Lighting => "Lighting",
             Section::Buttons => "Buttons",
-            Section::Config => "Config",
         }
     }
 
@@ -914,7 +911,6 @@ impl Section {
             }
             Section::Lighting => "Choose a lighting effect and tune its colors.",
             Section::Buttons => "Assign an action to each button.",
-            Section::Config => "Your local configuration file.",
         }
     }
 }
@@ -1188,51 +1184,12 @@ impl In9App {
         }
     }
 
-    fn save_config(&mut self) {
-        match self.config.save(&self.config_path) {
-            Ok(()) => {
-                self.dirty = false;
-                self.toast = Some(Toast::success(format!(
-                    "Saved {}",
-                    display_path(&self.config_path)
-                )));
-            }
-            Err(e) => {
-                self.toast = Some(Toast::error(format!("Save failed: {e}")));
-            }
-        }
-    }
-
-    fn reload_config(&mut self) {
-        match Config::load(&self.config_path) {
-            Ok(Some(cfg)) => {
-                self.config = cfg;
-                self.dirty = false;
-                if self.config.lighting.is_on() {
-                    self.last_non_off_mode = self.config.lighting.mode;
-                }
-                self.toast = Some(Toast::success("Reloaded config from disk."));
-            }
-            Ok(None) => {
-                self.config = Config::default();
-                self.dirty = false;
-                self.last_non_off_mode = LightingMode::ColorfulStreaming;
-                self.toast = Some(Toast::info(
-                    "No config file on disk yet. Loaded factory defaults.",
-                ));
-            }
-            Err(e) => {
-                self.toast = Some(Toast::error(format!("Reload failed: {e}")));
-            }
-        }
-    }
-
     fn restore_defaults(&mut self) {
         self.config = Config::reset_defaults();
         self.dirty = true;
         self.last_non_off_mode = LightingMode::ColorfulStreaming;
         self.toast = Some(Toast::info(
-            "Restored factory defaults. Save or apply to keep them.",
+            "Restored factory defaults. Click Apply to update the mouse.",
         ));
     }
 
@@ -1290,8 +1247,15 @@ impl In9App {
                             if let Some(snapshot) = out.snapshot {
                                 self.device = DeviceState::Connected(snapshot);
                             }
-                            self.toast =
-                                Some(Toast::success("Applied settings to the mouse."));
+                            if let Err(e) = self.config.save(&self.config_path) {
+                                self.toast = Some(Toast::error(format!(
+                                    "Applied settings, but failed to save: {e}"
+                                )));
+                            } else {
+                                self.dirty = false;
+                                self.toast =
+                                    Some(Toast::success("Applied settings to the mouse."));
+                            }
                         }
                         Err(e) => {
                             self.handle_device_error(&e);
@@ -1469,7 +1433,7 @@ impl In9App {
 
     fn sidebar_footer(&mut self, ui: &mut Ui, pal: &Palette, ctx: &egui::Context) {
         let w = ui.available_width();
-        let footer_h = 30.0 + 6.0 + 36.0 + if self.dirty { 22.0 } else { 0.0 };
+        let footer_h = 30.0 + 6.0 + 32.0 + 6.0 + 36.0 + if self.dirty { 22.0 } else { 0.0 };
         let remaining = ui.available_height();
         if remaining > footer_h + 12.0 {
             ui.add_space(remaining - footer_h);
@@ -1497,6 +1461,21 @@ impl In9App {
             &mut theme,
         ) {
             self.theme = theme;
+        }
+        ui.add_space(6.0);
+
+        // Reset Defaults (subtle outline).
+        if paint_button(
+            ui,
+            pal,
+            "Reset Defaults",
+            BtnKind::Outline,
+            true,
+            egui::vec2(w, 32.0),
+        )
+        .clicked()
+        {
+            self.restore_defaults();
         }
         ui.add_space(6.0);
 
@@ -1603,7 +1582,6 @@ impl In9App {
             Section::DpiSensor => self.view_dpi_sensor(ui, pal),
             Section::Lighting => self.view_lighting(ui, pal),
             Section::Buttons => self.view_buttons(ui, pal),
-            Section::Config => self.view_config(ui, pal),
         }
         ui.add_space(20.0);
     }
@@ -2401,238 +2379,6 @@ impl In9App {
 
         self.config.buttons.set(wire_id, action);
     }
-
-    // -----------------------------------------------------------------------
-    // Config view
-    // -----------------------------------------------------------------------
-
-    fn view_config(&mut self, ui: &mut Ui, pal: &Palette) {
-        let can_save = self.config.validate().is_ok() && self.busy != Some(Busy::Applying);
-        let file_exists = self.config_path.exists();
-        let shown_path = display_path(&self.config_path);
-        let (status, status_color) = if self.dirty {
-            ("Unsaved changes", pal.warning_fg)
-        } else if file_exists {
-            ("Saved", pal.success_fg)
-        } else {
-            ("Using factory defaults", pal.muted)
-        };
-
-        section_card(
-            ui,
-            pal,
-            "Configuration File",
-            "Stored locally as plain TOML.",
-            |ui| {
-                Frame::new()
-                    .fill(pal.card_alt)
-                    .corner_radius(CornerRadius::same(6))
-                    .inner_margin(Margin::symmetric(10, 6))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 8.0;
-                            let path_w = (ui.available_width() - 64.0).max(60.0);
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(path_w, 24.0),
-                                Layout::left_to_right(Align::Center),
-                                |ui| {
-                                    ui.set_min_width(path_w);
-                                    ui.set_max_width(path_w);
-                                    ui.add(
-                                        Label::new(
-                                            RichText::new(&shown_path)
-                                                .monospace()
-                                                .size(FONT_BODY)
-                                                .color(pal.text),
-                                        )
-                                        .truncate(),
-                                    );
-                                },
-                            );
-                            if paint_button(
-                                ui,
-                                pal,
-                                "Copy",
-                                BtnKind::Secondary,
-                                true,
-                                egui::vec2(56.0, 24.0),
-                            )
-                            .clicked()
-                            {
-                                ui.ctx().copy_text(shown_path.clone());
-                                self.toast = Some(Toast::success("Copied path"));
-                            }
-                        });
-                    });
-
-                ui.add_space(8.0);
-                ui.label(RichText::new(status).size(FONT_MUTED).color(status_color));
-
-                ui.add_space(12.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                    let save = paint_button(
-                        ui,
-                        pal,
-                        "Save",
-                        BtnKind::Primary,
-                        can_save,
-                        egui::vec2(92.0, 32.0),
-                    );
-                    let save = if !can_save {
-                        save.on_disabled_hover_text(
-                            "Fix the highlighted problem (Left Click must stay assigned) before saving.",
-                        )
-                    } else {
-                        save
-                    };
-                    if save.clicked() {
-                        self.save_config();
-                    }
-                    if paint_button(
-                        ui,
-                        pal,
-                        "Reload",
-                        BtnKind::Outline,
-                        self.busy.is_none(),
-                        egui::vec2(92.0, 32.0),
-                    )
-                    .clicked()
-                    {
-                        self.reload_config();
-                    }
-                    if paint_button(
-                        ui,
-                        pal,
-                        "Reset Defaults",
-                        BtnKind::Outline,
-                        true,
-                        egui::vec2(140.0, 32.0),
-                    )
-                    .clicked()
-                    {
-                        self.restore_defaults();
-                    }
-                });
-            },
-        );
-        ui.add_space(14.0);
-
-        // Read-only TOML preview.
-        let toml_text = self.config.to_toml();
-        egui::CollapsingHeader::new(
-            RichText::new("View config.toml")
-                .size(FONT_BODY)
-                .color(pal.text),
-        )
-        .default_open(false)
-        .show(ui, |ui| {
-            ui.add_space(6.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if paint_button(
-                    ui,
-                    pal,
-                    "Copy TOML",
-                    BtnKind::Secondary,
-                    true,
-                    egui::vec2(96.0, 26.0),
-                )
-                .clicked()
-                {
-                    ui.ctx().copy_text(toml_text.clone());
-                    self.toast = Some(Toast::success("Copied TOML"));
-                }
-            });
-            ui.add_space(6.0);
-            Frame::new()
-                .fill(pal.card_alt)
-                .corner_radius(CornerRadius::same(6))
-                .inner_margin(Margin::same(12))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ScrollArea::both()
-                        .id_salt("toml_preview_scroll")
-                        .max_height(260.0)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            ui.add(
-                                Label::new(
-                                    RichText::new(&toml_text)
-                                        .monospace()
-                                        .size(FONT_MUTED)
-                                        .color(pal.text),
-                                )
-                                .selectable(true)
-                                .wrap_mode(TextWrapMode::Extend),
-                            );
-                        });
-                });
-        });
-
-        ui.add_space(14.0);
-
-        // Device permissions helper (only needed when the udev rule is missing).
-        egui::CollapsingHeader::new(
-            RichText::new("Device permissions")
-                .size(FONT_BODY)
-                .color(pal.text),
-        )
-        .default_open(false)
-        .show(ui, |ui| {
-            ui.add_space(6.0);
-            Frame::new()
-                .fill(pal.card_alt)
-                .corner_radius(CornerRadius::same(6))
-                .inner_margin(Margin::symmetric(10, 5))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        let cmd_w = (ui.available_width() - 64.0).max(120.0);
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(cmd_w, 24.0),
-                            Layout::left_to_right(Align::Center),
-                            |ui| {
-                                ui.set_min_width(cmd_w);
-                                ui.set_max_width(cmd_w);
-                                ui.add(
-                                    Label::new(
-                                        RichText::new("sudo ./install-udev.sh")
-                                            .monospace()
-                                            .size(FONT_BODY)
-                                            .color(pal.text),
-                                    )
-                                    .truncate(),
-                                );
-                            },
-                        );
-                        if paint_button(
-                            ui,
-                            pal,
-                            "Copy",
-                            BtnKind::Secondary,
-                            true,
-                            egui::vec2(56.0, 24.0),
-                        )
-                        .clicked()
-                        {
-                            ui.ctx().copy_text("sudo ./install-udev.sh".to_string());
-                            self.toast = Some(Toast::success("Copied command"));
-                        }
-                    });
-                });
-            ui.add_space(4.0);
-            ui.add(
-                Label::new(
-                    RichText::new("Run once from the project folder, then reconnect the mouse.")
-                        .size(FONT_MUTED)
-                        .color(pal.muted),
-                )
-                .wrap(),
-            );
-        });
-    }
 }
 
 impl eframe::App for In9App {
@@ -2815,7 +2561,7 @@ fn draw_disconnected_banner(ui: &mut Ui, pal: &Palette, retry: &mut bool) {
                 ui.add(
                     Label::new(
                         RichText::new(
-                            "No Inphic IN9 detected. Connect it over USB (248a:5b2e) or the 2.4 GHz dongle (248a:5b2f), then refresh. You can still edit and save settings offline.",
+                            "No Inphic IN9 detected. Connect it over USB (248a:5b2e) or the 2.4 GHz dongle (248a:5b2f), then refresh. You can still edit settings offline.",
                         )
                         .size(FONT_MUTED)
                         .color(pal.muted),
